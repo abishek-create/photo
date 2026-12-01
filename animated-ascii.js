@@ -12,18 +12,29 @@
   "use strict";
 
   // ---------- Settings you can tweak ----------
-  // Light → dense. Plain keyboard characters, sorted by how much "ink" they use.
-  const RAMP = "  .:-~=+*?!7%8@0";   // a space means "leave this spot black"
-  const BG_RAMP = " .,:;~-";           // characters for the drifting backdrop
-  const SCRAMBLE = "!<>-_\\/[]{}=+*^?#%@$&01";
+  // Characters / phrase used to draw the portrait, backdrop, and reveal scramble.
+  const RAMP = "love you❤️";     // a space means "leave this spot black" (no numbers)
+  const BG_RAMP = "love you❤️";  // characters for the drifting backdrop
+  const SCRAMBLE = "love you❤️";
   const FONT = "'Courier New', ui-monospace, Menlo, monospace";
   const CHAR_ASPECT = 0.6;             // monospace glyph width ÷ height
   const CHAR_SIZE = 9.5;               // character height in px: smaller = more detail
   const REVEAL_SECONDS = 3.4;
   const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+  // Split strings into whole graphemes so multi-codepoint emojis like "❤️" stay intact.
+  const toGlyphs = (str) =>
+    typeof Intl !== "undefined" && Intl.Segmenter
+      ? Array.from(new Intl.Segmenter("en", { granularity: "grapheme" }).segment(str), (s) => s.segment)
+      : Array.from(str);
+  const RAMP_GLYPHS = toGlyphs(RAMP);
+  const BG_GLYPHS = toGlyphs(BG_RAMP).filter((g) => g.trim() !== "");
+  const SCRAMBLE_GLYPHS = toGlyphs(SCRAMBLE).filter((g) => g.trim() !== "");
+  const isWideGlyph = (g) => g.length > 1 || g.codePointAt(0) > 0x2000;
+
   const canvas = document.getElementById("portrait");
   const ctx = canvas.getContext("2d");
+  const dedication = document.getElementById("dedication");
 
   let settings = window.PORTRAIT_SETTINGS || {};
   let theme = localStorage.getItem("ascii-theme") || "dark"; // "dark" | "paper"
@@ -44,9 +55,49 @@
   const mouse = { x: 0, y: 0, sx: 0, sy: 0, active: false, presence: 0 };
   const gaze = { x: 0, y: 0 };
   const ripples = [];
-  const dust = Array.from({ length: 90 }, () => ({
-    x: Math.random(), y: Math.random(), s: 0.2 + Math.random() * 0.8, p: Math.random() * 6.28,
+  const floatingHearts = [];
+  const dust = Array.from({ length: 110 }, (_, idx) => ({
+    x: Math.random(),
+    y: Math.random(),
+    s: 0.25 + Math.random() * 0.9,
+    p: Math.random() * 6.28,
+    kind: idx % 9 === 0 ? "heart" : idx % 5 === 0 ? "star" : "mote",
+    hue: idx % 3,
   }));
+  const bokehOrbs = Array.from({ length: 30 }, (_, idx) => ({
+    x: Math.random(),
+    y: Math.random(),
+    r: 18 + Math.random() * 54,
+    speed: 0.004 + Math.random() * 0.009,
+    drift: (Math.random() - 0.5) * 0.006,
+    p: Math.random() * 6.28,
+    alpha: 0.08 + Math.random() * 0.16,
+    tint: idx % 3,
+  }));
+  const makeBokehSprite = (r, g, b) => {
+    const c = document.createElement("canvas");
+    c.width = c.height = 128;
+    const x = c.getContext("2d");
+    const grad = x.createRadialGradient(64, 64, 4, 64, 64, 62);
+    grad.addColorStop(0, `rgba(${r},${g},${b},0.65)`);
+    grad.addColorStop(0.45, `rgba(${r},${g},${b},0.28)`);
+    grad.addColorStop(0.82, `rgba(${r},${g},${b},0.12)`);
+    grad.addColorStop(0.92, `rgba(255,255,255,0.16)`);
+    grad.addColorStop(1, `rgba(${r},${g},${b},0)`);
+    x.fillStyle = grad;
+    x.fillRect(0, 0, 128, 128);
+    return c;
+  };
+  const bokehSpritesDark = [
+    makeBokehSprite(255, 115, 165), // rose pink
+    makeBokehSprite(255, 205, 145), // warm champagne gold
+    makeBokehSprite(195, 110, 235), // soft orchid violet
+  ];
+  const bokehSpritesPaper = [
+    makeBokehSprite(235, 130, 165),
+    makeBokehSprite(235, 180, 130),
+    makeBokehSprite(185, 125, 205),
+  ];
 
   // ---------- Helpers ----------
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -80,14 +131,14 @@
     // The scene fills the whole window: no bars or frame, the backdrop runs edge to edge.
     stage = { x: 0, y: 0, w: W, h: H };
 
-    // Portrait fills the frame height and runs off the bottom edge, like a film close-up.
+    // Fit the full portrait cleanly inside the window, centered both ways.
     const imgAspect = image.width / image.height;
-    const portraitH = W >= H ? stage.h * (imgAspect > 1 ? 1.0 : 1.1) : Math.min(stage.h * 0.9, (stage.w * 0.96) / imgAspect);
+    const portraitH = Math.min(stage.h * 0.94, (stage.w * 0.94) / imgAspect);
     rows = clamp(Math.round(portraitH / CHAR_SIZE), 40, 130);   // chunky but detailed characters
     cols = Math.round((rows * imgAspect) / CHAR_ASPECT);
     cellH = portraitH / rows; cellW = cellH * CHAR_ASPECT;
     offsetX = stage.x + (stage.w - cols * cellW) / 2;
-    offsetY = W >= H ? stage.y + stage.h * 0.04 : stage.y + (stage.h - rows * cellH) / 2;
+    offsetY = stage.y + (stage.h - rows * cellH) / 2;
     mouseRadius = Math.max(100, stage.h * 0.16);
 
     // Shrink the photo to one pixel per character and read the pixels.
@@ -324,13 +375,15 @@
       // Dark hair still gets light strokes; edge characters get lighter so the outline dissolves.
       const ink = (0.2 + 0.8 * Math.pow(n, 0.85)) * (0.45 + 0.55 * cell.fade);
       cell.ink = ink;
-      cell.ch = cell.wisp || RAMP[clamp(Math.round(ink * (RAMP.length - 1)), 0, RAMP.length - 1)];
+      const phrase = RAMP_GLYPHS.length ? RAMP_GLYPHS : ["*"];
+      const seqCh = phrase[(cell.c + cell.r * 3) % phrase.length];
+      cell.ch = cell.wisp || (seqCh === " " && ink > 0.45 ? "♥" : seqCh);
 
       // Colour: the photo's own colour, a little more saturated, at the brightness of the tone.
       const grey = (R + G + B) / 3, sat = 1.35;
       let r = grey + (R - grey) * sat, g = grey + (G - grey) * sat, b = grey + (B - grey) * sat;
       const m = Math.max(r, g, b, 1);
-      const value = theme === "dark" ? 120 + ink * 135 : 110 - ink * 100;
+      const value = theme === "dark" ? 55 + ink * 200 : 145 - ink * 135;
       r = clamp((r / m) * value, 0, 255) | 0; g = clamp((g / m) * value, 0, 255) | 0; b = clamp((b / m) * value, 0, 255) | 0;
       cell.color = `rgb(${r},${g},${b})`;
     }
@@ -385,12 +438,14 @@
     const dark = theme === "dark";
     const S = stage;
 
-    ctx.fillStyle = "#000";
+    ctx.fillStyle = dark ? "#0b0309" : "#fdf6f4";
     ctx.fillRect(0, 0, W, H);
     ctx.save();
     ctx.beginPath(); ctx.rect(S.x, S.y, S.w, S.h); ctx.clip();
-    ctx.fillStyle = dark ? "#050505" : "#f2f2f2";
-    ctx.fillRect(S.x, S.y, S.w, S.h);
+    if (dedication) {
+      const showNote = cells.length > 0 && !(calib && !calib.done) && t >= 2.1;
+      dedication.classList.toggle("visible", showNote);
+    }
     if (!cells.length) { ctx.restore(); return; }
 
     // Smooth mouse: glide toward the pointer, fade in/out.
@@ -421,10 +476,10 @@
     const [mx, my] = toWorld(mouse.sx, mouse.sy);
     const R = mouseRadius / zoom, pres = mouse.presence;
 
-    // Soft spotlight under the cursor.
+    // Soft rose-gold spotlight under the cursor.
     if (pres > 0.01) {
       const spot = ctx.createRadialGradient(mx, my, 0, mx, my, R * 1.3);
-      spot.addColorStop(0, dark ? `rgba(255,255,255,${0.12 * pres})` : `rgba(255,255,255,${0.5 * pres})`);
+      spot.addColorStop(0, dark ? `rgba(255,195,215,${0.14 * pres})` : `rgba(255,245,248,${0.55 * pres})`);
       spot.addColorStop(1, "rgba(0,0,0,0)");
       ctx.fillStyle = spot;
       ctx.fillRect(mx - R * 1.3, my - R * 1.3, R * 2.6, R * 2.6);
@@ -444,23 +499,28 @@
     for (let i = ripples.length - 1; i >= 0; i--) if (t - ripples[i].t > 2.5) ripples.splice(i, 1);
     const rippleWorld = ripples.map((rp) => { const [x, y] = toWorld(rp.x, rp.y); return { x, y, age: t - rp.t }; });
 
-    ctx.font = `bold ${cellH * 1.1}px ${FONT}`;
-    ctx.textBaseline = "top";
+    const normalFont = `bold ${cellH * 1.08}px ${FONT}`;
+    const emojiFont = `${Math.min(cellH * 0.86, cellW * 1.25)}px ${FONT}`;
+    ctx.font = normalFont;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
     let lastStyle = "";
+    let lastFont = normalFont;
     const glowing = [];   // characters to re-draw with a light overlay
 
     for (const cell of cells) {
       // Reveal: characters scramble, then settle into place.
       const p = (t - cell.delay) / 0.7;
       if (p <= 0) continue;
-      let ch = cell.ch, color = cell.color, alpha = cell.fade;
+      let ch = cell.ch, color = cell.color, alpha = cell.fade * (0.42 + 0.58 * (cell.ink ?? 1));
       if (p < 1) {
         alpha *= p;
-        ch = SCRAMBLE[(Math.floor(t * 30 + cell.seed * 100)) % SCRAMBLE.length];
+        const sPool = SCRAMBLE_GLYPHS.length ? SCRAMBLE_GLYPHS : ["*"];
+        ch = sPool[(Math.floor(t * 30 + cell.seed * 100)) % sPool.length];
       }
 
-      let x = offsetX + cell.c * cellW;
-      let y = offsetY + cell.r * cellH;
+      let x = offsetX + (cell.c + 0.5) * cellW;
+      let y = offsetY + (cell.r + 0.5) * cellH;
       let glow = 0;
 
       // Shoulders rise and fall a little with each breath.
@@ -532,6 +592,8 @@
       if (p >= 1 && hash(cell.c, cell.r, Math.floor(t * 4)) > 0.996) glow = Math.max(glow, 0.6);
 
       if (ch === " ") continue;
+      const font = isWideGlyph(ch) ? emojiFont : normalFont;
+      if (font !== lastFont) { ctx.font = font; lastFont = font; }
       if (color + alpha !== lastStyle) {
         ctx.fillStyle = color; ctx.globalAlpha = alpha; lastStyle = color + alpha;
       }
@@ -542,10 +604,15 @@
     // Light overlay for glowing characters: fades smoothly with the glow amount.
     ctx.fillStyle = dark ? "#ffffff" : "#000000";
     for (let i = 0; i < glowing.length; i += 4) {
+      const gch = glowing[i];
+      const font = isWideGlyph(gch) ? emojiFont : normalFont;
+      if (font !== lastFont) { ctx.font = font; lastFont = font; }
       ctx.globalAlpha = Math.min(1, glowing[i + 3] * 0.8);
-      ctx.fillText(glowing[i], glowing[i + 1], glowing[i + 2]);
+      ctx.fillText(gch, glowing[i + 1], glowing[i + 2]);
     }
     ctx.globalAlpha = 1;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
 
     if (debug) {   // press D to check eye/face positions against the photo
       ctx.globalAlpha = 0.4;
@@ -573,17 +640,79 @@
 
     if (dark) drawBloom(W, H);
     drawLens(t, dark);
+    drawFloatingHearts(t, dark);
     ctx.restore();
   }
 
-  // Faint drifting ASCII "fog" behind the portrait, brighter inside a beam of light.
+  // Dreamy romantic background: velvet gradient, candlelit aura, fairy-light bokeh,
+  // drifting "love you❤️" mist, and twinkling stars & hearts.
   function drawBackdrop(t, motion, dark) {
     const S = stage;
-    ctx.font = `${bg.h * 0.95}px ${FONT}`;
-    ctx.textBaseline = "top";
-    ctx.fillStyle = dark ? "rgb(200,200,200)" : "rgb(90,90,90)";
     const tm = t * motion;
     const fade = smooth(0, 1.5, t);
+
+    // 1. Rich atmospheric gradient base.
+    const baseGrad = ctx.createRadialGradient(
+      S.x + S.w * 0.5, S.y + S.h * 0.42, S.h * 0.06,
+      S.x + S.w * 0.5, S.y + S.h * 0.5, Math.max(S.w, S.h) * 0.78
+    );
+    if (dark) {
+      baseGrad.addColorStop(0, "#240a1a");
+      baseGrad.addColorStop(0.45, "#13050f");
+      baseGrad.addColorStop(1, "#070206");
+    } else {
+      baseGrad.addColorStop(0, "#fffaf8");
+      baseGrad.addColorStop(0.55, "#fcedf1");
+      baseGrad.addColorStop(1, "#f4dde5");
+    }
+    ctx.fillStyle = baseGrad;
+    ctx.fillRect(S.x, S.y, S.w, S.h);
+
+    // 2. Soft drifting aurora / candlelight halos framing the portrait.
+    const halos = dark
+      ? [
+          { x: 0.22 + Math.sin(tm * 0.19) * 0.05, y: 0.28 + Math.cos(tm * 0.15) * 0.05, r: 0.46, c: "rgba(255, 95, 150, 0.13)" },
+          { x: 0.78 + Math.cos(tm * 0.16) * 0.05, y: 0.65 + Math.sin(tm * 0.18) * 0.05, r: 0.48, c: "rgba(185, 95, 225, 0.12)" },
+          { x: 0.52 + Math.sin(tm * 0.12) * 0.03, y: 0.42 + Math.cos(tm * 0.14) * 0.03, r: 0.42, c: "rgba(255, 195, 145, 0.10)" },
+        ]
+      : [
+          { x: 0.22 + Math.sin(tm * 0.19) * 0.05, y: 0.28 + Math.cos(tm * 0.15) * 0.05, r: 0.46, c: "rgba(255, 165, 195, 0.22)" },
+          { x: 0.78 + Math.cos(tm * 0.16) * 0.05, y: 0.65 + Math.sin(tm * 0.18) * 0.05, r: 0.48, c: "rgba(215, 165, 235, 0.18)" },
+          { x: 0.52 + Math.sin(tm * 0.12) * 0.03, y: 0.42 + Math.cos(tm * 0.14) * 0.03, r: 0.42, c: "rgba(255, 215, 175, 0.20)" },
+        ];
+    const maxDim = Math.max(S.w, S.h);
+    for (const h of halos) {
+      const gx = S.x + h.x * S.w, gy = S.y + h.y * S.h, gr = h.r * maxDim;
+      const g = ctx.createRadialGradient(gx, gy, 0, gx, gy, gr);
+      g.addColorStop(0, h.c);
+      g.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = g;
+      ctx.fillRect(S.x, S.y, S.w, S.h);
+    }
+
+    // 3. Soft out-of-focus fairy-light bokeh orbs.
+    const sprites = dark ? bokehSpritesDark : bokehSpritesPaper;
+    ctx.save();
+    if (dark) ctx.globalCompositeOperation = "screen";
+    for (const b of bokehOrbs) {
+      const bx = S.x + ((b.x + tm * b.drift + 1) % 1) * S.w + Math.sin(tm * 0.35 + b.p) * 18;
+      const by = S.y + ((b.y - tm * b.speed + 1) % 1) * S.h;
+      const pulse = 0.7 + 0.3 * Math.sin(tm * 0.9 + b.p);
+      ctx.globalAlpha = fade * b.alpha * pulse * (dark ? 1 : 0.75);
+      const d = b.r * 2;
+      ctx.drawImage(sprites[b.tint], bx - b.r, by - b.r, d, d);
+    }
+    ctx.restore();
+
+    // 4. Shimmering "love you❤️" mist wave behind the portrait.
+    const bgNormalFont = `${bg.h * 0.92}px ${FONT}`;
+    const bgEmojiFont = `${Math.min(bg.h * 0.78, bg.w * 1.15)}px ${FONT}`;
+    ctx.font = bgNormalFont;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const bgPool = BG_GLYPHS.length ? BG_GLYPHS : ["·"];
+    let lastBgFont = bgNormalFont;
+    let lastBgColor = "";
     for (let r = 0; r < bg.rows; r++) {
       for (let c = 0; c < bg.cols; c++) {
         if (bg.skip[r * bg.cols + c]) continue;
@@ -595,19 +724,69 @@
         const u = c / bg.cols, w = r / bg.rows;
         const beam = Math.exp(-Math.pow((u - 0.15 - w * 0.55) * 4.2, 2)) * (1 - w * 0.5);
         const level = v * (0.35 + beam * 0.9);
-        if (level < 0.26) continue;
-        ctx.globalAlpha = fade * clamp((level - 0.26) * (dark ? 0.9 : 0.6), 0, 0.45);
-        ctx.fillText(BG_RAMP[clamp(Math.floor(level * BG_RAMP.length), 1, BG_RAMP.length - 1)], S.x + c * bg.w, S.y + r * bg.h);
+        if (level < 0.28) continue;
+        const bch = bgPool[(c + r * 2) % bgPool.length];
+        const bfont = isWideGlyph(bch) ? bgEmojiFont : bgNormalFont;
+        if (bfont !== lastBgFont) { ctx.font = bfont; lastBgFont = bfont; }
+        const bcolor = dark
+          ? (beam > 0.25 ? "rgb(255,218,195)" : "rgb(245,175,205)")
+          : (beam > 0.25 ? "rgb(175,95,120)" : "rgb(145,75,105)");
+        if (bcolor !== lastBgColor) { ctx.fillStyle = bcolor; lastBgColor = bcolor; }
+        ctx.globalAlpha = fade * clamp((level - 0.28) * (dark ? 0.65 : 0.45), 0, 0.34);
+        ctx.fillText(bch, S.x + (c + 0.5) * bg.w, S.y + (r + 0.5) * bg.h);
       }
     }
     ctx.globalAlpha = 1;
 
-    // Floating dust motes.
-    ctx.fillStyle = dark ? "rgba(255,255,255,0.35)" : "rgba(0,0,0,0.2)";
+    // 5. Twinkling starlight sparkles, soft hearts, and golden dust motes.
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
     for (const d of dust) {
-      const x = S.x + ((d.x + t * 0.004 * d.s) % 1) * S.w;
-      const y = S.y + ((d.y - t * 0.006 * d.s + 1) % 1) * S.h + Math.sin(t * 0.5 + d.p) * 8;
-      ctx.fillRect(x, y, d.s * 1.8, d.s * 1.8);
+      const x = S.x + ((d.x + tm * 0.004 * d.s) % 1) * S.w;
+      const y = S.y + ((d.y - tm * 0.007 * d.s + 1) % 1) * S.h + Math.sin(tm * 0.6 + d.p) * 9;
+      const twinkle = 0.45 + 0.55 * Math.sin(tm * 1.8 + d.p * 2);
+      ctx.globalAlpha = fade * twinkle;
+      if (d.kind === "heart") {
+        ctx.font = `${Math.round(9 + d.s * 8)}px Georgia, serif`;
+        ctx.fillStyle = dark ? "rgba(255,145,185,0.52)" : "rgba(195,55,95,0.32)";
+        ctx.fillText(d.hue === 0 ? "♥" : "♡", x, y);
+      } else if (d.kind === "star") {
+        ctx.font = `${Math.round(8 + d.s * 7)}px Georgia, serif`;
+        ctx.fillStyle = dark
+          ? (d.hue === 1 ? "rgba(255,225,175,0.55)" : "rgba(255,195,220,0.48)")
+          : "rgba(185,95,125,0.3)";
+        ctx.fillText(d.hue === 0 ? "✦" : "✧", x, y);
+      } else {
+        ctx.fillStyle = dark ? "rgba(255,225,235,0.42)" : "rgba(155,75,105,0.22)";
+        ctx.beginPath();
+        ctx.arc(x, y, d.s * 1.25, 0, 6.283);
+        ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+  }
+
+  function drawFloatingHearts(t, dark) {
+    for (let i = floatingHearts.length - 1; i >= 0; i--) {
+      const h = floatingHearts[i];
+      const age = t - h.t;
+      if (age > h.life) { floatingHearts.splice(i, 1); continue; }
+      const p = age / h.life;
+      const alpha = Math.sin(Math.min(1, p * 4) * Math.PI * 0.5) * (1 - p);
+      const x = h.x + h.vx * age + Math.sin(age * 3 + h.phase) * 8;
+      const y = h.y - h.vy * age;
+      ctx.save();
+      ctx.globalAlpha = alpha * 0.9;
+      ctx.font = `${h.size}px Georgia, serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = dark ? "rgba(255,135,175,1)" : "rgba(195,40,85,1)";
+      ctx.shadowColor = "rgba(255,90,140,0.7)";
+      ctx.shadowBlur = 10;
+      ctx.fillText(h.ch, x, y);
+      ctx.restore();
     }
   }
 
@@ -733,20 +912,51 @@
     if (calib && calib.done) { calib = null; showToast(""); return; }
     if (calib) { calibClick(e.clientX, e.clientY); return; }
     setMouse(e.clientX, e.clientY);
-    ripples.push({ x: e.clientX, y: e.clientY, t: (performance.now() - startTime) / 1000 });
+    const nowSec = (performance.now() - startTime) / 1000;
+    ripples.push({ x: e.clientX, y: e.clientY, t: nowSec });
+    if (!reduceMotion) {
+      for (let i = 0; i < 5; i++) {
+        floatingHearts.push({
+          x: e.clientX + (Math.random() - 0.5) * 26,
+          y: e.clientY + (Math.random() - 0.5) * 16,
+          vx: (Math.random() - 0.5) * 24,
+          vy: 28 + Math.random() * 28,
+          size: 12 + Math.random() * 10,
+          life: 1.8 + Math.random() * 0.9,
+          phase: Math.random() * 6.28,
+          ch: i % 2 === 0 ? "♥" : "♡",
+          t: nowSec,
+        });
+      }
+    }
   });
   window.addEventListener("keydown", (e) => {
     const k = e.key.toLowerCase();
     if (k === "t") { theme = theme === "dark" ? "paper" : "dark"; localStorage.setItem("ascii-theme", theme); applyTheme(); }
-    if (k === "s") {   // save the current frame
+    if (k === "s") {   // save the current frame with dedication
       const dpr = canvas.width / window.innerWidth;
       const out = document.createElement("canvas");
       out.width = Math.round(stage.w * dpr); out.height = Math.round(stage.h * dpr);
-      out.getContext("2d").drawImage(canvas, stage.x * dpr, stage.y * dpr, out.width, out.height, 0, 0, out.width, out.height);
+      const octx = out.getContext("2d");
+      octx.drawImage(canvas, stage.x * dpr, stage.y * dpr, out.width, out.height, 0, 0, out.width, out.height);
+      octx.save();
+      octx.scale(dpr, dpr);
+      const size = clamp(stage.w * 0.044, 28, 50);
+      octx.font = `italic 600 ${size}px 'Cormorant Garamond', Georgia, serif`;
+      octx.textAlign = "center";
+      octx.textBaseline = "bottom";
+      octx.fillStyle = theme === "dark" ? "#fff4f6" : "#4b1224";
+      octx.shadowColor = theme === "dark" ? "rgba(255,120,160,0.65)" : "rgba(255,210,220,0.9)";
+      octx.shadowBlur = 18;
+      octx.fillText("love you hemzz❤️", stage.w / 2, stage.h - clamp(stage.h * 0.05, 22, 50));
+      octx.restore();
       const a = document.createElement("a");
-      a.download = "animated-ascii-portrait.png"; a.href = out.toDataURL("image/png"); a.click();
+      a.download = "love-you-hemzz.png"; a.href = out.toDataURL("image/png"); a.click();
     }
-    if (k === "r") startTime = performance.now();
+    if (k === "r") {
+      startTime = performance.now();
+      if (dedication) dedication.classList.remove("visible");
+    }
     if (k === "d") debug = !debug;
     if (k === "c") startCalib();
     if (k === "escape" && calib) { calib = null; showToast(""); }

@@ -3,13 +3,98 @@
 html, body {
   height: 100%;
   overflow: hidden;
-  background: #050506;
+  background: #0b0309;
   touch-action: none;
   user-select: none;
 }
-body[data-theme="paper"] { background: #f2f2f2; }
+body[data-theme="paper"] { background: #fdf6f4; }
 
 #portrait { position: fixed; inset: 0; display: block; cursor: crosshair; }
+
+#dedication {
+  position: fixed;
+  left: 50%;
+  bottom: clamp(22px, 5vh, 50px);
+  transform: translate(-50%, 16px);
+  z-index: 5;
+  pointer-events: none;
+  text-align: center;
+  padding: 16px 36px 14px;
+  border-radius: 999px;
+  background: radial-gradient(ellipse at center, rgba(12, 4, 9, 0.72) 0%, rgba(12, 4, 9, 0.35) 58%, transparent 100%);
+  opacity: 0;
+  transition: opacity 1.6s cubic-bezier(0.22, 1, 0.36, 1), transform 1.6s cubic-bezier(0.22, 1, 0.36, 1);
+}
+#dedication.visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+#dedication .ornament {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+#dedication .ornament span {
+  width: clamp(28px, 6vw, 56px);
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(255, 175, 195, 0.65), transparent);
+}
+#dedication .ornament i {
+  font-style: normal;
+  font-size: 11px;
+  color: rgba(255, 150, 180, 0.85);
+  text-shadow: 0 0 10px rgba(255, 120, 160, 0.65);
+}
+#dedication .love-line {
+  font-family: 'Cormorant Garamond', Georgia, 'Times New Roman', serif;
+  font-style: italic;
+  font-weight: 600;
+  font-size: clamp(28px, 4.4vw, 50px);
+  letter-spacing: 0.04em;
+  line-height: 1.15;
+  white-space: nowrap;
+  color: #fff4f6;
+  text-shadow:
+    0 0 22px rgba(255, 130, 165, 0.52),
+    0 0 48px rgba(235, 90, 140, 0.28),
+    0 2px 12px rgba(0, 0, 0, 0.9);
+}
+#dedication .heart {
+  display: inline-block;
+  margin-left: 8px;
+  font-style: normal;
+  font-size: 0.84em;
+  vertical-align: middle;
+  filter: drop-shadow(0 0 10px rgba(255, 80, 120, 0.65));
+  animation: heartbeat 2.4s ease-in-out infinite;
+}
+@keyframes heartbeat {
+  0%, 100% { transform: scale(1); }
+  14% { transform: scale(1.18); }
+  28% { transform: scale(1); }
+  42% { transform: scale(1.12); }
+  70% { transform: scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #dedication { transition: opacity 0.6s ease; transform: translate(-50%, 0); }
+  #dedication .heart { animation: none; }
+}
+body[data-theme="paper"] #dedication {
+  background: radial-gradient(ellipse at center, rgba(250, 245, 243, 0.84) 0%, rgba(250, 245, 243, 0.45) 58%, transparent 100%);
+}
+body[data-theme="paper"] #dedication .ornament span {
+  background: linear-gradient(90deg, transparent, rgba(160, 45, 80, 0.55), transparent);
+}
+body[data-theme="paper"] #dedication .ornament i {
+  color: rgba(185, 45, 85, 0.85);
+  text-shadow: none;
+}
+body[data-theme="paper"] #dedication .love-line {
+  color: #4b1224;
+  text-shadow: 0 0 18px rgba(255, 210, 220, 0.9), 0 1px 4px rgba(255, 255, 255, 0.95);
+}
 
 #welcome {
   position: fixed;
@@ -47,5 +132,6 @@ body[data-theme="paper"] { background: #f2f2f2; }
   background: rgba(20, 20, 20, 0.88);
   color: #eee;
   font: 13px/1.5 ui-monospace, Menlo, monospace;
+  z-index: 10;
 }
 #toast pre { margin-top: 8px; padding: 8px; background: #000; border-radius: 6px; white-space: pre-wrap; user-select: text; }
