@@ -13,24 +13,26 @@
 
   // ---------- Settings you can tweak ----------
   // Characters / phrase used to draw the portrait, backdrop, and reveal scramble.
-  const RAMP = "love you❤️";     // a space means "leave this spot black" (no numbers)
+  const RAMP = "love you❤️";     // characters used to draw the portrait (no numbers)
   const BG_RAMP = "love you❤️";  // characters for the drifting backdrop
   const SCRAMBLE = "love you❤️";
   const FONT = "'Courier New', ui-monospace, Menlo, monospace";
   const CHAR_ASPECT = 0.6;             // monospace glyph width ÷ height
-  const CHAR_SIZE = 9.5;               // character height in px: smaller = more detail
+  const CHAR_SIZE = 5.8;               // smaller = higher resolution so facial features stay crisp
   const REVEAL_SECONDS = 3.4;
   const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  // Split strings into whole graphemes so multi-codepoint emojis like "❤️" stay intact.
+  // Split strings into whole graphemes and convert color emojis (like ❤️) into monochrome
+  // text-presentation hearts (♥︎) inside the portrait so fillStyle colors skin/eyes accurately.
   const toGlyphs = (str) =>
     typeof Intl !== "undefined" && Intl.Segmenter
       ? Array.from(new Intl.Segmenter("en", { granularity: "grapheme" }).segment(str), (s) => s.segment)
       : Array.from(str);
-  const RAMP_GLYPHS = toGlyphs(RAMP);
-  const BG_GLYPHS = toGlyphs(BG_RAMP).filter((g) => g.trim() !== "");
-  const SCRAMBLE_GLYPHS = toGlyphs(SCRAMBLE).filter((g) => g.trim() !== "");
-  const isWideGlyph = (g) => g.length > 1 || g.codePointAt(0) > 0x2000;
+  const toPortraitGlyph = (g) => (g.includes("❤") ? "♥\uFE0E" : g);
+  const RAMP_GLYPHS = toGlyphs(RAMP).map(toPortraitGlyph);
+  const BG_GLYPHS = toGlyphs(BG_RAMP).filter((g) => g.trim() !== "").map(toPortraitGlyph);
+  const SCRAMBLE_GLYPHS = toGlyphs(SCRAMBLE).filter((g) => g.trim() !== "").map(toPortraitGlyph);
+  const isWideGlyph = (g) => g.replace(/\uFE0E/g, "").length > 1 || g.codePointAt(0) > 0x2000;
 
   const canvas = document.getElementById("portrait");
   const ctx = canvas.getContext("2d");
@@ -134,7 +136,7 @@
     // Fit the full portrait cleanly inside the window, centered both ways.
     const imgAspect = image.width / image.height;
     const portraitH = Math.min(stage.h * 0.94, (stage.w * 0.94) / imgAspect);
-    rows = clamp(Math.round(portraitH / CHAR_SIZE), 40, 130);   // chunky but detailed characters
+    rows = clamp(Math.round(portraitH / CHAR_SIZE), 80, 195);   // fine grid so face details remain sharp
     cols = Math.round((rows * imgAspect) / CHAR_ASPECT);
     cellH = portraitH / rows; cellW = cellH * CHAR_ASPECT;
     offsetX = stage.x + (stage.w - cols * cellW) / 2;
@@ -205,20 +207,20 @@
         // Skip the background, and trim one cell off its edge to remove halos.
         if (bgAt(c, r) || bgAt(c - 1, r) || bgAt(c + 1, r) || bgAt(c, r - 1) || bgAt(c, r + 1)) continue;
         const R = px[i], G = px[i + 1], B = px[i + 2];
-        // Brightness, with local contrast boosted so hair strands and features pop.
+        // Face oval distance (1 = on the edge). Boost facial feature contrast so eyes, nose & lips pop.
+        const fd = Math.hypot((c - fcx) / (face.w * cols), (r - fcy) / (face.h * rows));
         const base = lumAt(c, r);
         const detail = base - localMean(c, r);
         const inHand = hand && pointInPoly(c / cols, r / rows, hand);
-        const lum = clamp(base + detail * 1.6, 0, 1);
+        const contrastGain = fd < 1.35 ? 2.5 : 1.7;
+        const lum = clamp(base + detail * contrastGain, 0, 1);
 
-        const cell = { c, r, R, G, B, lum };
-        // Face oval distance (1 = on the edge). Hair = darker cells outside the face.
-        const fd = Math.hypot((c - fcx) / (face.w * cols), (r - fcy) / (face.h * rows));
+        const cell = { c, r, R, G, B, lum, inFace: fd < 1.35 };
         const onBody = (settings.body || []).some((poly) => pointInPoly(c / cols, r / rows, poly));
         cell.hair = fd > 1 && lum < 0.33 && !onBody ? clamp((fd - 1) * 1.4, 0, 1) * smooth(fcy - face.h * rows, rows * 0.7, r) : 0;
         cell.body = r / rows;   // 0 at the top → 1 at the bottom (used for breathing)
         // Reveal from the face outwards, with a little randomness.
-        cell.delay = 0.4 + clamp(fd / 3.2, 0, 1) * (REVEAL_SECONDS - 1.2) + hash(c, r) * 0.6;
+        cell.delay = 0.25 + clamp(fd / 3.4, 0, 1) * (REVEAL_SECONDS - 1.3) + hash(c, r) * 0.5;
         cell.seed = hash(r, c, 7);
         if (inHand && fingers.length) {
           // Find the nearest finger line (distance in character heights) and how far along it we are.
@@ -266,9 +268,8 @@
     const lo = sorted[Math.floor(sorted.length * 0.03)] || 0, hi = sorted[Math.floor(sorted.length * 0.97)] || 1;
     for (const k of cells) if (!k.hand) k.lum = clamp((k.lum - lo) / (hi - lo || 1), 0, 1);
 
-    // Feather: how many cells each character is from the background (or the photo's edge).
-    // Characters near the edge fade out, so the portrait melts into the backdrop.
-    const FEATHER = Math.round(60 / cellH);   // ~60px soft edge, whatever the character size
+    // Feather: gentle soft edge (~28px) so the top of the head & face never fade out.
+    const FEATHER = Math.max(2, Math.round(28 / cellH));
     const dist = new Float32Array(cols * rows).fill(FEATHER);
     const queue = [];
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
@@ -288,7 +289,7 @@
     }
     for (const k of cells) {
       const f = smooth(0, FEATHER, dist[k.r * cols + k.c]);
-      k.fade = f;
+      k.fade = k.inFace ? Math.max(f, 0.92) : f;
       if (k.hair) {
         const loose = f < 0.9;
         const active = hash(k.strand, 4) > 0.75 || (loose && hash(k.strand, 5) > 0.4);
@@ -368,22 +369,32 @@
   // Character + colour for every cell depend on the theme.
   function applyTheme() {
     document.body.dataset.theme = theme;
+    // Stretch the face tones independently so skin highlights & eye/lip shadows stay rich.
+    const faceCells = cells.filter((k) => k.inFace);
+    let fLo = 0, fHi = 1;
+    if (faceCells.length > 20) {
+      const fSorted = faceCells.map((k) => k.lum).sort((a, b) => a - b);
+      fLo = fSorted[Math.floor(fSorted.length * 0.04)] || 0;
+      fHi = fSorted[Math.floor(fSorted.length * 0.96)] || 1;
+    }
+
     for (const cell of cells) {
-      const { lum, R, G, B } = cell;
-      // High contrast: shadows thin out, skin and highlights become bright solid glyphs.
-      const n = clamp(((theme === "dark" ? lum : 1 - lum) - 0.04) / 0.92, 0, 1);
-      // Dark hair still gets light strokes; edge characters get lighter so the outline dissolves.
-      const ink = (0.2 + 0.8 * Math.pow(n, 0.85)) * (0.45 + 0.55 * cell.fade);
+      const baseLum = cell.inFace ? clamp((cell.lum - fLo) / (fHi - fLo || 1), 0, 1) : cell.lum;
+      const { R, G, B } = cell;
+      // High contrast: shadows stay crisp, skin and highlights shine clearly.
+      const n = clamp(((theme === "dark" ? baseLum : 1 - baseLum) - 0.03) / 0.94, 0, 1);
+      const ink = (0.15 + 0.85 * Math.pow(n, 0.88)) * (0.5 + 0.5 * cell.fade);
       cell.ink = ink;
       const phrase = RAMP_GLYPHS.length ? RAMP_GLYPHS : ["*"];
       const seqCh = phrase[(cell.c + cell.r * 3) % phrase.length];
-      cell.ch = cell.wisp || (seqCh === " " && ink > 0.45 ? "♥" : seqCh);
+      // Never punch blank holes across the face or highlights; use a delicate dot instead of space.
+      cell.ch = cell.wisp || (seqCh === " " ? (cell.inFace || ink > 0.22 ? "·" : " ") : seqCh);
 
-      // Colour: the photo's own colour, a little more saturated, at the brightness of the tone.
-      const grey = (R + G + B) / 3, sat = 1.35;
+      // Colour: the photo's own colour, gently enriched, with strong luminance separation.
+      const grey = (R + G + B) / 3, sat = cell.inFace ? 1.25 : 1.35;
       let r = grey + (R - grey) * sat, g = grey + (G - grey) * sat, b = grey + (B - grey) * sat;
       const m = Math.max(r, g, b, 1);
-      const value = theme === "dark" ? 55 + ink * 200 : 145 - ink * 135;
+      const value = theme === "dark" ? 28 + ink * 227 : 185 - ink * 175;
       r = clamp((r / m) * value, 0, 255) | 0; g = clamp((g / m) * value, 0, 255) | 0; b = clamp((b / m) * value, 0, 255) | 0;
       cell.color = `rgb(${r},${g},${b})`;
     }
@@ -499,8 +510,8 @@
     for (let i = ripples.length - 1; i >= 0; i--) if (t - ripples[i].t > 2.5) ripples.splice(i, 1);
     const rippleWorld = ripples.map((rp) => { const [x, y] = toWorld(rp.x, rp.y); return { x, y, age: t - rp.t }; });
 
-    const normalFont = `bold ${cellH * 1.08}px ${FONT}`;
-    const emojiFont = `${Math.min(cellH * 0.86, cellW * 1.25)}px ${FONT}`;
+    const normalFont = `bold ${cellH * 1.18}px ${FONT}`;
+    const emojiFont = `${Math.min(cellH * 1.05, cellW * 1.45)}px ${FONT}`;
     ctx.font = normalFont;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -512,7 +523,7 @@
       // Reveal: characters scramble, then settle into place.
       const p = (t - cell.delay) / 0.7;
       if (p <= 0) continue;
-      let ch = cell.ch, color = cell.color, alpha = cell.fade * (0.42 + 0.58 * (cell.ink ?? 1));
+      let ch = cell.ch, color = cell.color, alpha = cell.fade * (cell.inFace ? 0.52 + 0.48 * (cell.ink ?? 1) : 0.42 + 0.58 * (cell.ink ?? 1));
       if (p < 1) {
         alpha *= p;
         const sPool = SCRAMBLE_GLYPHS.length ? SCRAMBLE_GLYPHS : ["*"];
@@ -800,8 +811,8 @@
     bctx.drawImage(canvas, 0, 0, bloom.width, bloom.height);
     ctx.save();
     ctx.globalCompositeOperation = "lighter";
-    ctx.globalAlpha = 0.6;
-    ctx.filter = "blur(5px)";
+    ctx.globalAlpha = 0.24;
+    ctx.filter = "blur(4px)";
     ctx.drawImage(bloom, 0, 0, W, H);
     ctx.restore();
   }
